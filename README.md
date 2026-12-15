@@ -1,7 +1,6 @@
 # BSplineX
 
 B-spline basis functions and movement primitives in Rn, implemented in PyTorch.
-The Jax version is not yet available.
 
 ## Installation
 
