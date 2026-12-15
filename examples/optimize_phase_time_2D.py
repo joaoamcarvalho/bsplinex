@@ -1,4 +1,4 @@
-"""Fit a fixed 2D path, then optimize only its B-spline time scaling."""
+"""Fit a fixed 2D path, then optimize its squared phase rate with a B-spline."""
 
 from matplotlib import pyplot as plt
 from scipy.signal import savgol_filter
@@ -6,14 +6,14 @@ import torch
 import torch.nn.functional as F
 
 from bsplinex.movement_primitive import BsplineMPRn, TrajectoryRn
-from bsplinex.phase_time import PhaseTimeBspline
+from bsplinex.phase_time import PhaseTimeSquaredBspline
 
 
-if __name__ == "__main__":
-    # Generate the same synthetic set of positions as the original fitting example.
-    original_duration = 3.0
-    sampling_frequency = 10
-    num_sampled_points = int(original_duration * sampling_frequency)
+def fit_example_path():
+    """Create the shared, deterministic path and per-axis limits for timing examples."""
+    # Keep the spatial samples fixed when changing the initial traversal time.
+    original_duration = 10.0
+    num_sampled_points = 30
     q_data_raw = torch.linspace(0, 1, num_sampled_points, dtype=torch.float64)[:, None].repeat(1, 2)
     q_data_raw[:, 1] = torch.sin(q_data_raw[:, 0] * 2 * torch.pi) * 0.5 + 0.5
 
@@ -40,6 +40,16 @@ if __name__ == "__main__":
         q_final=q_data[None, -1, :],
     )
 
+    velocity_limits = torch.tensor([0.25, 0.50], dtype=q_data.dtype)
+    acceleration_limits = torch.tensor([5.00, 5.00], dtype=q_data.dtype)
+    return bmp, q_data, velocity_limits, acceleration_limits
+
+
+if __name__ == "__main__":
+    bmp, q_data, velocity_limits, acceleration_limits = fit_example_path()
+    original_phase = bmp.phase_time
+    original_duration = original_phase.total_duration
+    original = bmp.get_time_trajectory()
     # Freeze this spatial path. Its phase derivatives are data for the timing
     # problem, not optimization variables.
     path = bmp.get_phase_trajectory()
@@ -47,15 +57,16 @@ if __name__ == "__main__":
     dq_ds = path.dq[0]
     d2q_ds2 = path.ddq[0]
 
-    velocity_limits = torch.tensor([0.25, 0.50], dtype=q_data.dtype)
-    acceleration_limits = torch.tensor([5.00, 5.00], dtype=q_data.dtype)
-    optimization = PhaseTimeBspline.optimize_for_path(
+    # The spline coefficients represent squared phase rates, so start at (1/T)².
+    num_timing_controls = 8
+    optimization = PhaseTimeSquaredBspline.optimize_for_path(
         dq_ds=dq_ds,
         d2q_ds2=d2q_ds2,
         velocity_limits=velocity_limits,
         acceleration_limits=acceleration_limits,
         degree=3,
-        num_control_points=8,
+        num_control_points=num_timing_controls,
+        initial_control_points=q_data.new_full((num_timing_controls,), (1.0 / original_duration) ** 2),
     )
     if not optimization.success:
         raise RuntimeError(f"Timing optimization failed: {optimization.message}")
@@ -70,8 +81,10 @@ if __name__ == "__main__":
     ddq = trajectory.ddq[0]
     tt = bmp.phase_time.tt
 
-    print(f"Original nominal duration: {original_duration:.3f} s")
+    saved = original_duration - bmp.phase_time.total_duration
+    print(f"Original duration:         {original_duration:.3f} s")
     print(f"Optimized duration:        {bmp.phase_time.total_duration:.3f} s")
+    print(f"Time saved:                {saved:.3f} s ({saved / original_duration:.1%})")
     print(f"SLSQP iterations:          {optimization.num_iterations}")
     print(f"Maximum velocity:          {torch.abs(dq).amax(dim=0).tolist()}")
     print(f"Maximum acceleration:      {torch.abs(ddq).amax(dim=0).tolist()}")
@@ -89,34 +102,32 @@ if __name__ == "__main__":
     ax.set(xlabel="X", ylabel="Y", title="Geometry is unchanged by timing optimization")
     ax.legend()
 
+    baseline = dict(color="C1", linestyle="--", label=f"Original ({original_duration:.3f} s)")
+    optimized = dict(color="C0", label=f"Optimized ({bmp.phase_time.total_duration:.3f} s)")
     fig, axs = plt.subplots(nrows=3, ncols=2, figsize=(10, 8), sharex=True)
     for dof in range(q.shape[-1]):
-        axs[0, dof].plot(tt, q[:, dof])
-        axs[1, dof].plot(tt, dq[:, dof])
-        axs[1, dof].axhline(velocity_limits[dof], color="red", linestyle="--")
-        axs[1, dof].axhline(-velocity_limits[dof], color="red", linestyle="--")
-        axs[2, dof].plot(tt, ddq[:, dof])
-        axs[2, dof].axhline(acceleration_limits[dof], color="red", linestyle="--")
-        axs[2, dof].axhline(-acceleration_limits[dof], color="red", linestyle="--")
+        for row, (before, after) in enumerate(((original.q, q), (original.dq, dq), (original.ddq, ddq))):
+            axs[row, dof].plot(original_phase.tt, before[0, :, dof], **baseline)
+            axs[row, dof].plot(tt, after[:, dof], **optimized)
+        for row, limits in enumerate((velocity_limits, acceleration_limits), start=1):
+            for sign in (-1, 1):
+                axs[row, dof].axhline(sign * limits[dof], color="red", linestyle=":")
         axs[0, dof].set_title(f"Coordinate {dof}")
         axs[2, dof].set_xlabel("t [s]")
     axs[0, 0].set_ylabel("q")
     axs[1, 0].set_ylabel("dq/dt")
     axs[2, 0].set_ylabel("d2q/dt2")
-    fig.suptitle("Shortest-time B-spline phase scaling with sampled limits")
-    fig.tight_layout()
+    fig.suptitle(f"Squared phase rate optimization · {saved / original_duration:.1%} shorter traversal")
+    fig.legend(*axs[0, 0].get_legend_handles_labels(), loc="upper center", bbox_to_anchor=(0.5, 0.95), ncol=2)
+    fig.tight_layout(rect=(0, 0, 1, 0.94))
 
     fig, axs = plt.subplots(ncols=2, figsize=(10, 4))
-    axs[0].plot(bmp.phase_time.ss, bmp.phase_time.r)
-    axs[0].scatter(
-        torch.linspace(0, 1, bmp.phase_time.num_control_points),
-        bmp.phase_time.control_points,
-        color="orange",
-        label="control points",
-    )
-    axs[0].set(xlabel="s", ylabel="r(s) = ds/dt", title="Optimized phase rate")
+    axs[0].plot(original_phase.ss, original_phase.r, **baseline)
+    axs[0].plot(bmp.phase_time.ss, bmp.phase_time.r, **optimized)
+    axs[0].set(xlabel="s", ylabel="r(s) = ds/dt", title="Phase rate")
     axs[0].legend()
-    axs[1].plot(bmp.phase_time.ss, tt)
+    axs[1].plot(original_phase.ss, original_phase.tt, **baseline)
+    axs[1].plot(bmp.phase_time.ss, tt, **optimized)
     axs[1].set(xlabel="s", ylabel="t [s]", title="Integrated phase-to-time map")
     fig.tight_layout()
 

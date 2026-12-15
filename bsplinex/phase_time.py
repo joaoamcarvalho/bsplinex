@@ -6,7 +6,7 @@ from typing import Optional
 import numpy as np
 import torch
 import torch.func as tf
-from scipy.optimize import minimize
+from scipy.optimize import LinearConstraint, minimize
 
 from bsplinex.bspline import BsplineBasisClamped
 from bsplinex.parameterization import phase_to_time_acceleration, phase_to_time_velocity
@@ -193,6 +193,8 @@ class PhaseTimeBspline(PhaseTime):
     parameterization of a separately represented spatial path.
     """
 
+    _rate_power = 1
+
     def __init__(
         self,
         control_points: torch.Tensor,
@@ -243,16 +245,20 @@ class PhaseTimeBspline(PhaseTime):
             raise ValueError(
                 f"Expected {self.num_control_points} control points, got shape {tuple(control_points.shape)}"
             )
-        if not bool(torch.all(torch.isfinite(control_points))) or bool(torch.any(control_points < self.min_rate)):
-            raise ValueError(f"All r(s) control points must be finite and at least min_rate={self.min_rate}")
+        minimum = self.min_rate**self._rate_power
+        if not bool(torch.all(torch.isfinite(control_points))) or bool(torch.any(control_points < minimum)):
+            raise ValueError(f"All control points must be finite and at least {minimum}")
 
         self.control_points = control_points
-        self.r = self.bspline_basis.evaluate(self.control_points)
+        self._sample_rate()
         self.r_inv = 1.0 / self.r
-        self.dr_ds = self.bspline_basis.evaluate(self.control_points, derivative_order=1)
-        self.d2r_ds2 = self.bspline_basis.evaluate(self.control_points, derivative_order=2)
         self.tt = integrate_phase_rate(self.r)
         self.total_duration = float(self.tt[-1].detach().cpu())
+
+    def _sample_rate(self) -> None:
+        self.r = self.bspline_basis.evaluate(self.control_points)
+        self.dr_ds = self.bspline_basis.evaluate(self.control_points, derivative_order=1)
+        self.d2r_ds2 = self.bspline_basis.evaluate(self.control_points, derivative_order=2)
 
     def r_fn(self, s: torch.Tensor) -> torch.Tensor:
         """Evaluate ``r(s)`` at scalar or tensor phase values."""
@@ -275,16 +281,12 @@ class PhaseTimeBspline(PhaseTime):
     ) -> PhaseTimeOptimizationResult:
         r"""Minimize traversal time for a fixed sampled path.
 
-        The path samples ``q(s)`` are not optimization variables. Only the
-        control points of ``r(s)`` are changed, subject to sampled constraints
-
-        ``|dq/ds * r| <= velocity_limits`` and
-        ``|d2q/ds2 * r^2 + dq/ds * dr/ds * r| <= acceleration_limits``.
-
-        The nonlinear program is solved with SciPy SLSQP. Constraints are
-        enforced at the supplied phase samples; increase their number when
-        tighter between-sample guarantees are needed.
+        Only the timing coefficients change. Supply initial_control_points
+        in the class's native units (rate or squared rate). min_rate always
+        bounds ds/dt. SLSQP runs in CPU float64 and enforces velocity and
+        acceleration limits only at the supplied uniform phase samples.
         """
+        source = torch.as_tensor(dq_ds)
         dq_ds = torch.as_tensor(dq_ds, dtype=torch.float64, device="cpu").detach()
         d2q_ds2 = torch.as_tensor(d2q_ds2, dtype=torch.float64, device="cpu").detach()
         if dq_ds.ndim != 2 or d2q_ds2.shape != dq_ds.shape:
@@ -304,6 +306,7 @@ class PhaseTimeBspline(PhaseTime):
         if not math.isfinite(constraint_tolerance) or constraint_tolerance <= 0.0:
             raise ValueError("constraint_tolerance must be positive")
 
+        minimum = min_rate**cls._rate_power
         num_phase_points, num_dof = dq_ds.shape
 
         def expand_limits(value: torch.Tensor | float, name: str) -> torch.Tensor:
@@ -327,7 +330,6 @@ class PhaseTimeBspline(PhaseTime):
         d2q_ds2_np = d2q_ds2.numpy()
         v_limit = velocity_limits.numpy()
         a_limit = acceleration_limits.numpy()
-        ds = 1.0 / float(num_phase_points - 1)
 
         if initial_control_points is None:
             candidates = []
@@ -340,13 +342,50 @@ class PhaseTimeBspline(PhaseTime):
                     np.min(np.sqrt(np.broadcast_to(a_limit, d2q_ds2_np.shape)[curved] / np.abs(d2q_ds2_np[curved])))
                 )
             feasible_rate = min(candidates) if candidates else 1.0
-            initial = np.full(num_control_points, max(min_rate, 0.8 * feasible_rate), dtype=np.float64)
+            initial = np.full(
+                num_control_points, max(min_rate, 0.8 * feasible_rate) ** cls._rate_power, dtype=np.float64
+            )
         else:
             initial = torch.as_tensor(initial_control_points, dtype=torch.float64, device="cpu").detach().numpy()
             if initial.shape != (num_control_points,):
                 raise ValueError(f"initial_control_points must have shape ({num_control_points},)")
-            if not np.all(np.isfinite(initial)) or np.any(initial < min_rate):
-                raise ValueError(f"initial_control_points must be at least min_rate={min_rate}")
+            if not np.all(np.isfinite(initial)) or np.any(initial < minimum):
+                raise ValueError(f"initial_control_points must be at least {minimum}")
+
+        scipy_result = cls._solve(
+            basis, dq_ds_np, d2q_ds2_np, v_limit, a_limit, initial, minimum, max_iterations, constraint_tolerance
+        )
+        # Preserve the original rate solver's CPU float64 return convention.
+        output = source if cls._rate_power == 2 and source.is_floating_point() else dq_ds
+        optimized = cls(
+            torch.from_numpy(scipy_result.x),
+            degree=degree,
+            num_time_points=num_phase_points,
+            device=output.device,
+            dtype=output.dtype,
+            min_rate=min_rate,
+        )
+        rate = optimized.r[:, None].to(dq_ds)
+        velocity = phase_to_time_velocity(dq_ds, rate)
+        acceleration = phase_to_time_acceleration(dq_ds, d2q_ds2, rate, optimized.dr_ds[:, None].to(dq_ds))
+        velocity_violation = torch.clamp(torch.abs(velocity) - velocity_limits, min=0.0).max()
+        acceleration_violation = torch.clamp(torch.abs(acceleration) - acceleration_limits, min=0.0).max()
+        max_velocity_violation = float(velocity_violation)
+        max_acceleration_violation = float(acceleration_violation)
+        feasible = max(max_velocity_violation, max_acceleration_violation) <= 10.0 * constraint_tolerance
+
+        return PhaseTimeOptimizationResult(
+            phase_time=optimized,
+            success=bool(scipy_result.success and feasible),
+            message=str(scipy_result.message),
+            num_iterations=int(scipy_result.nit),
+            max_velocity_violation=max_velocity_violation,
+            max_acceleration_violation=max_acceleration_violation,
+        )
+
+    @staticmethod
+    def _solve(basis, dq_ds_np, d2q_ds2_np, v_limit, a_limit, initial, min_rate, max_iterations, tolerance):
+        ds = 1.0 / (basis.num_phase_points - 1)
 
         def duration(control_points: np.ndarray) -> float:
             rate = basis.evaluate(torch.from_numpy(control_points)).numpy()
@@ -367,38 +406,80 @@ class PhaseTimeBspline(PhaseTime):
             acceleration_margin = a_limit[None, :] ** 2 - acceleration**2
             return np.concatenate([velocity_margin.ravel(), acceleration_margin.ravel()])
 
-        scipy_result = minimize(
+        return minimize(
             duration,
             initial,
             method="SLSQP",
-            bounds=[(min_rate, None)] * num_control_points,
+            bounds=[(min_rate, None)] * initial.size,
             constraints={"type": "ineq", "fun": margins},
-            options={"maxiter": max_iterations, "ftol": constraint_tolerance, "disp": False},
+            options={"maxiter": max_iterations, "ftol": tolerance, "disp": False},
         )
 
-        optimized = cls(
-            torch.from_numpy(scipy_result.x),
-            degree=degree,
-            num_time_points=num_phase_points,
-            dtype=torch.float64,
-            min_rate=min_rate,
-        )
-        velocity = phase_to_time_velocity(dq_ds, optimized.r[:, None])
-        acceleration = phase_to_time_acceleration(dq_ds, d2q_ds2, optimized.r[:, None], optimized.dr_ds[:, None])
-        velocity_violation = torch.clamp(torch.abs(velocity) - velocity_limits, min=0.0).max()
-        acceleration_violation = torch.clamp(torch.abs(acceleration) - acceleration_limits, min=0.0).max()
-        max_velocity_violation = float(velocity_violation)
-        max_acceleration_violation = float(acceleration_violation)
-        feasible = max(max_velocity_violation, max_acceleration_violation) <= 10.0 * constraint_tolerance
 
-        return PhaseTimeOptimizationResult(
-            phase_time=optimized,
-            success=bool(scipy_result.success and feasible),
-            message=str(scipy_result.message),
-            num_iterations=int(scipy_result.nit),
-            max_velocity_violation=max_velocity_violation,
-            max_acceleration_violation=max_acceleration_violation,
+def _squared_duration(w: np.ndarray, B: np.ndarray, weights: np.ndarray) -> tuple[float, np.ndarray]:
+    """Trapezoidal duration and gradient with respect to squared-rate coefficients."""
+    x = B @ w
+    terms = weights / np.sqrt(x)
+    return float(terms.sum()), -0.5 * (B.T @ (terms / x))
+
+
+def _squared_constraints(B, dB, dq, ddq, v_limit, a_limit):
+    """Return linear constraints whose matrices are their constant Jacobians."""
+    # Normalize each bound to one and avoid division by zero at stationary samples.
+    velocity = (dq / v_limit)[:, :, None] ** 2 * B[:, None, :]
+    acceleration = (ddq[:, :, None] * B[:, None, :] + 0.5 * dq[:, :, None] * dB[:, None, :]) / a_limit[None, :, None]
+    return [
+        LinearConstraint(velocity.reshape(-1, B.shape[1]), -np.inf, 1.0),
+        LinearConstraint(acceleration.reshape(-1, B.shape[1]), -1.0, 1.0),
+    ]
+
+
+class PhaseTimeSquaredBspline(PhaseTimeBspline):
+    """Positive squared phase rate x(s) = B(s) @ w, following arXiv:2611.06913, III-C.
+
+    Control points are squared speeds bounded below by min_rate**2.
+    The sampled rate and its phase derivatives retain the PhaseTime interface.
+    Optimization returns the floating dtype and device of dq_ds.
+    """
+
+    _rate_power = 2
+
+    def _sample_rate(self) -> None:
+        self.x = self.bspline_basis.evaluate(self.control_points)
+        self.dx_ds = self.bspline_basis.evaluate(self.control_points, derivative_order=1)
+        self.d2x_ds2 = self.bspline_basis.evaluate(self.control_points, derivative_order=2)
+        self.r = self.x.sqrt()
+        self.d2s_dt2 = 0.5 * self.dx_ds
+        self.dr_ds = self.d2s_dt2 / self.r
+        self.d2r_ds2 = (0.5 * self.d2x_ds2 - self.dr_ds.square()) / self.r
+
+    def r_fn(self, s: torch.Tensor) -> torch.Tensor:
+        return super().r_fn(s).sqrt()
+
+    @staticmethod
+    def _solve(basis, dq, ddq, v_limit, a_limit, initial, minimum, max_iterations, tolerance):
+        B = basis.B.numpy()
+        weights = np.full(len(B), 1.0 / (len(B) - 1))
+        weights[[0, -1]] *= 0.5
+        # Optimize w / scale so even very slow paths have order-one variables.
+        # The objective in these units differs only by a constant factor.
+        inverse_scale = max(np.max((dq / v_limit) ** 2), np.max(np.abs(ddq / a_limit)))
+        if inverse_scale == 0:
+            raise ValueError("A stationary path has no finite optimal phase rate")
+        scale = max(minimum, 1.0 / inverse_scale)
+        constraints = _squared_constraints(scale * B, scale * basis.dB_ds.numpy(), dq, ddq, v_limit, a_limit)
+        result = minimize(
+            _squared_duration,
+            initial / scale,
+            args=(B, weights),
+            jac=True,
+            method="SLSQP",
+            bounds=[(minimum / scale, None)] * initial.size,
+            constraints=constraints,
+            options={"maxiter": max_iterations, "ftol": tolerance},
         )
+        result.x = np.maximum(result.x * scale, minimum)
+        return result
 
 
 class PhaseTimeExponentialDecay(PhaseTime):

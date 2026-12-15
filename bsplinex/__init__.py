@@ -5,6 +5,7 @@ from bsplinex.phase_time import (
     PhaseTimeLinear,
     PhaseTimeOptimizationResult,
     PhaseTimeParabola,
+    PhaseTimeSquaredBspline,
 )
 from bsplinex.bspline import BsplineBasis, BsplineBasisClamped
 from bsplinex.movement_primitive import BsplineMP, BsplineMPRn, TrajectoryRn
@@ -22,6 +23,7 @@ __all__ = [
     "PhaseTimeParabola",
     "PhaseTimeExponentialDecay",
     "PhaseTimeBspline",
+    "PhaseTimeSquaredBspline",
     "PhaseTimeOptimizationResult",
     "BsplineBasis",
     "BsplineBasisClamped",

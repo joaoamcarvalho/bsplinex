@@ -1,5 +1,10 @@
 {
     "python.defaultInterpreterPath": "${workspaceFolder}/.pixi/envs/default/bin/python",
     "python.terminal.activateEnvironment": true,
+    "python-envs.workspaceSearchPaths": [
+        "./.pixi/envs/default",
+        "./.venv",
+        "./*/.venv"
+    ],
     "python-envs.defaultEnvManager": "ms-python.python:system"
 }

@@ -33,18 +33,16 @@ Run the tests with `pixi run test`.
 
 ## Usage
 
-The spatial path is represented as a function of phase, `q(s)`, where
-`s` ranges from 0 to 1. Timing is represented separately by the phase rate
+The spatial path `q(s)` describes positions as phase `s` advances from 0 to 1.
+The phase rate `r(s) = ds/dt` determines how quickly the trajectory moves along the path.
+You can [optimize timing on a fixed path](#optimizing-timing-on-a-fixed-path) without changing its spatial control points.
+
+Primes denote derivatives with respect to phase.
+The chain rule gives the time derivatives of position.
 
 ```text
-r(s) = ds/dt.
-```
-
-Consequently, derivatives with respect to phase and time are different:
-
-```text
-dq/dt   = dq/ds * r
-d²q/dt² = d²q/ds² * r² + dq/ds * dr/ds * r
+dq/dt   = q' r
+d²q/dt² = q'' r² + q' r' r
 ```
 
 Use the explicit trajectory methods to select the derivative domain:
@@ -75,8 +73,8 @@ assert time_trajectory.domain == "time"    # dq means dq/dt
 
 ### Configuring timing
 
-Basis and timing configuration are kept separate. A timing class can be
-configured through `phase_time_kwargs`:
+For a prescribed duration, select a timing class with `phase_time_cls` and pass its settings through `phase_time_kwargs`.
+The default is `PhaseTimeLinear`.
 
 ```python
 from bsplinex import BsplineMPRn, PhaseTimeExponentialDecay
@@ -91,8 +89,8 @@ bmp = BsplineMPRn(
 )
 ```
 
-Existing basis and timing objects can also be injected explicitly. Their
-sample count, device, and dtype must match:
+Pass an existing timing object through `phase_time`, including a B-spline timing model returned by an optimizer.
+Its sample count, device, and dtype must match the spatial basis.
 
 ```python
 from bsplinex import BsplineBasisClamped, BsplineMPRn, PhaseTimeLinear
@@ -130,3 +128,91 @@ control_points = bmp.fit_to_trajectory(observations)
 
 See the [examples](./examples) folder for boundary constraints, trajectory
 fitting, plotting, and B-spline phase-time optimization.
+
+### Optimizing timing on a fixed path
+
+Both timing models minimize traversal time along a fixed path subject to per-coordinate velocity and acceleration limits.
+The optimized rate determines the duration.
+
+| Timing model | Spline coefficients represent | Acceleration constraints | SLSQP derivatives |
+| --- | --- | --- | --- |
+| `PhaseTimeBspline` | Phase rate `r(s) = B(s) @ w` | Nonlinear | Finite differences |
+| `PhaseTimeSquaredBspline` | Squared phase rate `x(s) = B(s) @ w` | Linear | Analytical gradient and constant constraint Jacobians |
+
+The squared model follows [Section III-C of cuRoboV2-Fast](https://arxiv.org/pdf/2611.06913#page=4).
+Positive coefficients keep the phase rate positive throughout the path.
+
+```text
+ds/dt   = sqrt(x)
+d²s/dt² = x' / 2
+dq/dt   = q' sqrt(x)
+d²q/dt² = q'' x + q' x' / 2
+```
+
+Squaring the velocity bound gives `(q')² x <= v_max²`.
+This bound and the two acceleration bounds are linear in the coefficients because both `x` and `x'` are linear in `w`.
+The objective integrates `1/sqrt(x)` over phase using the same trapezoidal rule as the time map.
+The resulting sampled problem is convex.
+
+#### Retiming a 2D path
+
+This example uses four spatial control points and eight timing coefficients.
+
+```python
+import torch
+
+from bsplinex import BsplineMPRn, PhaseTimeSquaredBspline
+
+points = torch.tensor(
+    [[[0.0, 0.0], [0.2, 0.8], [0.7, -0.5], [1.0, 0.3]]],
+    dtype=torch.float64,
+)
+bmp = BsplineMPRn(
+    control_points=points,
+    degree=3,
+    num_control_points=4,
+    num_phase_points=256,
+    dtype=points.dtype,
+)
+path = bmp.get_phase_trajectory()
+result = PhaseTimeSquaredBspline.optimize_for_path(
+    dq_ds=path.dq[0],
+    d2q_ds2=path.ddq[0],
+    velocity_limits=points.new_tensor([0.25, 0.5]),
+    acceleration_limits=5.0,
+    degree=3,
+    num_control_points=8,
+)
+if not result.success:
+    raise RuntimeError(result.message)
+
+bmp.phase_time = result.phase_time
+trajectory = bmp.get_time_trajectory()
+assert torch.equal(trajectory.q, path.q)
+print(f"Duration: {bmp.phase_time.total_duration:.3f} s")
+```
+
+- Supply phase derivatives for one path with shape `(num_phase_points, dof)`.
+- Each limit accepts a positive scalar or a vector of shape `(dof,)`.
+- `min_rate` bounds `ds/dt` in both models.
+  For the squared model, supply `initial_control_points` in squared-rate units with a minimum of `min_rate**2`.
+- Both optimizers run SciPy SLSQP on the CPU in `float64`.
+  The squared model returns tensors on the device and in the floating dtype of `dq_ds`.
+  The direct-rate optimizer returns CPU `float64` tensors.
+
+Limits apply at the supplied uniform phase samples and may be exceeded between them.
+Neither optimizer enforces torque or jerk limits.
+
+#### Comparing the timing models
+
+Run the [comparison example](./examples/compare_phase_time_2D.py) from the repository root.
+
+```bash
+pixi run python examples/compare_phase_time_2D.py
+```
+
+The example fits the same path as the [squared-rate example](./examples/optimize_phase_time_2D.py) and checks that both models preserve every sampled position.
+It plots phase rate, velocity, acceleration, traversal duration, and median optimization runtime across five runs after warm-up.
+
+With 512 phase samples and eight cubic spline coefficients per model, a reference run gave 6.314 s for the direct rate and 6.488 s for the squared rate.
+The square root of a cubic spline generally is not a cubic spline, so the two models can produce different traversal times even with the same number of coefficients.
