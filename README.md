@@ -210,10 +210,10 @@ The direct-rate model supports only `"slsqp"`.
 
 | Solver | Formulation | Execution | Python extra |
 | --- | --- | --- | --- |
-| `"slsqp"` (default) | Nonlinear objective and linear constraints | CPU | Included |
+| `"slsqp"` (default) | [SciPy SLSQP](https://github.com/scipy/scipy) with a nonlinear objective and linear constraints | CPU | Included |
 | `"ipax"` | [IPAX](https://github.com/wahln/ipax) with the exact objective Hessian | CPU | `bsplinex[ipax]` |
-| `"clarabel"` | [Clarabel](https://clarabel.org/) through CVXPY | CPU | `bsplinex[clarabel]` |
-| `"moreau"` | [Moreau](https://moreau.so/) through [CVXPYlayers](https://cvxpylayers.org/) | CPU or CUDA, including batches | `bsplinex[moreau]` |
+| `"clarabel"` | [Clarabel](https://github.com/oxfordcontrol/Clarabel.rs) through [CVXPY](https://github.com/cvxpy/cvxpy) | CPU | `bsplinex[clarabel]` |
+| `"moreau"` | [Moreau](https://github.com/moreau-project/moreau) through [CVXPYlayers](https://github.com/cvxpy/cvxpylayers) | CPU or CUDA, including batches | `bsplinex[moreau]` |
 
 Clarabel and Moreau introduce one variable `t` per sample and enforce `x^(1/3) t^(2/3) >= 1` with a power cone.
 Minimizing the trapezoidal sum of `t` gives the same objective as integrating `1/sqrt(x)`.
