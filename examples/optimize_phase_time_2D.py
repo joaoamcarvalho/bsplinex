@@ -48,7 +48,7 @@ if __name__ == "__main__":
     d2q_ds2 = path.ddq[0]
 
     velocity_limits = torch.tensor([0.25, 0.50], dtype=q_data.dtype)
-    acceleration_limits = torch.tensor([1.00, 1.00], dtype=q_data.dtype)
+    acceleration_limits = torch.tensor([5.00, 5.00], dtype=q_data.dtype)
     optimization = PhaseTimeBspline.optimize_for_path(
         dq_ds=dq_ds,
         d2q_ds2=d2q_ds2,
