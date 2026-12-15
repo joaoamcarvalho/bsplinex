@@ -5,17 +5,17 @@ from typing import Literal, Optional
 
 import torch
 
-from bsplinax.bspline import BsplineBasisClamped
-from bsplinax.fitting import solve_constrained_least_squares
-from bsplinax.parameterization import (
+from bsplinex.bspline import BsplineBasisClamped
+from bsplinex.fitting import solve_constrained_least_squares
+from bsplinex.parameterization import (
     phase_to_time_acceleration,
     phase_to_time_jerk,
     phase_to_time_velocity,
     time_to_phase_acceleration,
     time_to_phase_velocity,
 )
-from bsplinax.phase_time import PhaseTime, PhaseTimeLinear
-from bsplinax.utils import solve_least_squares
+from bsplinex.phase_time import PhaseTime, PhaseTimeLinear
+from bsplinex.utils import solve_least_squares
 
 
 def maybe_index(x, idx):

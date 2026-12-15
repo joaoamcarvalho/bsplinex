@@ -1,6 +1,6 @@
 from matplotlib import pyplot as plt
 
-from bsplinax.phase_time import PhaseTimeLinear, PhaseTimeParabola, PhaseTimeExponentialDecay
+from bsplinex.phase_time import PhaseTimeLinear, PhaseTimeParabola, PhaseTimeExponentialDecay
 
 if __name__ == "__main__":
     for phase_time_cls in [PhaseTimeLinear, PhaseTimeParabola, PhaseTimeExponentialDecay]:

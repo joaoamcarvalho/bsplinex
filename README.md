@@ -1,4 +1,4 @@
-# Bsplinax
+# BSplineX
 
 B-spline basis functions and movement primitives in Rn, implemented in PyTorch.
 The Jax version is not yet available.
@@ -53,7 +53,7 @@ Use the explicit trajectory methods to select the derivative domain:
 ```python
 import torch
 
-from bsplinax import BsplineMPRn
+from bsplinex import BsplineMPRn
 
 bmp = BsplineMPRn(
     degree=3,
@@ -80,7 +80,7 @@ Basis and timing configuration are kept separate. A timing class can be
 configured through `phase_time_kwargs`:
 
 ```python
-from bsplinax import BsplineMPRn, PhaseTimeExponentialDecay
+from bsplinex import BsplineMPRn, PhaseTimeExponentialDecay
 
 bmp = BsplineMPRn(
     degree=4,
@@ -96,7 +96,7 @@ Existing basis and timing objects can also be injected explicitly. Their
 sample count, device, and dtype must match:
 
 ```python
-from bsplinax import BsplineBasisClamped, BsplineMPRn, PhaseTimeLinear
+from bsplinex import BsplineBasisClamped, BsplineMPRn, PhaseTimeLinear
 
 basis = BsplineBasisClamped(
     degree=3,
@@ -118,7 +118,7 @@ bmp = BsplineMPRn(bspline_basis=basis, phase_time=phase_time)
 Derivative observations must be with respect to time:
 
 ```python
-from bsplinax import TrajectoryRn
+from bsplinex import TrajectoryRn
 
 observations = TrajectoryRn(
     q=positions,

@@ -1,8 +1,8 @@
 import matplotlib.pyplot as plt
 import torch
 
-from bsplinax.movement_primitive import BsplineMPRn
-from bsplinax.phase_time import PhaseTimeExponentialDecay
+from bsplinex.movement_primitive import BsplineMPRn
+from bsplinex.phase_time import PhaseTimeExponentialDecay
 
 
 if __name__ == "__main__":

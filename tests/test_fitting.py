@@ -1,11 +1,11 @@
 import pytest
 import torch
 
-from bsplinax.bspline import BsplineBasisClamped
-from bsplinax.fitting import solve_constrained_least_squares
-from bsplinax.movement_primitive import BsplineMPRn, TrajectoryRn
-from bsplinax.phase_time import PhaseTimeLinear
-from bsplinax.utils import solve_least_squares, validate_batch_shape
+from bsplinex.bspline import BsplineBasisClamped
+from bsplinex.fitting import solve_constrained_least_squares
+from bsplinex.movement_primitive import BsplineMPRn, TrajectoryRn
+from bsplinex.phase_time import PhaseTimeLinear
+from bsplinex.utils import solve_least_squares, validate_batch_shape
 
 
 def test_constrained_least_squares_satisfies_data_and_constraints():

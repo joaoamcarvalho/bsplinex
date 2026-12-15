@@ -1,8 +1,8 @@
 import torch
 import matplotlib.pyplot as plt
 
-from bsplinax.movement_primitive import BsplineMPRn
-from bsplinax.phase_time import PhaseTimeLinear
+from bsplinex.movement_primitive import BsplineMPRn
+from bsplinex.phase_time import PhaseTimeLinear
 
 
 if __name__ == "__main__":

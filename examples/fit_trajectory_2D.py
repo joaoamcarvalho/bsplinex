@@ -3,7 +3,7 @@ from scipy.signal import savgol_filter
 import torch
 import torch.nn.functional as F
 
-from bsplinax.movement_primitive import BsplineMPRn, TrajectoryRn
+from bsplinex.movement_primitive import BsplineMPRn, TrajectoryRn
 
 
 if __name__ == "__main__":

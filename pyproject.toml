@@ -1,5 +1,5 @@
 [project]
-name = "bsplinax"
+name = "bsplinex"
 version = "0.1.0"
 description = "B-spline basis functions and movement primitives in PyTorch"
 authors = [{ name="Joao Carvalho", email="joao@robot-learning.de" }]

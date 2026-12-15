@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 
-PACKAGE_DIR = Path(__file__).parents[1] / "bsplinax"
+PACKAGE_DIR = Path(__file__).parents[1] / "bsplinex"
 PACKAGE_SCRIPTS = sorted(PACKAGE_DIR.glob("*.py"))
 
 

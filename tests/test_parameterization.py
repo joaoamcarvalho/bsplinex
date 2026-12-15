@@ -1,6 +1,6 @@
 import torch
 
-from bsplinax.parameterization import (
+from bsplinex.parameterization import (
     phase_to_time_acceleration,
     phase_to_time_jerk,
     phase_to_time_velocity,

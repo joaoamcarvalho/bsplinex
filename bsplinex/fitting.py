@@ -4,7 +4,7 @@ from typing import Optional
 
 import torch
 
-from bsplinax.utils import solve_least_squares
+from bsplinex.utils import solve_least_squares
 
 
 def solve_constrained_least_squares(

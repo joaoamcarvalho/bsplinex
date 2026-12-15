@@ -8,8 +8,8 @@ import torch
 import torch.func as tf
 from scipy.optimize import minimize
 
-from bsplinax.bspline import BsplineBasisClamped
-from bsplinax.parameterization import phase_to_time_acceleration, phase_to_time_velocity
+from bsplinex.bspline import BsplineBasisClamped
+from bsplinex.parameterization import phase_to_time_acceleration, phase_to_time_velocity
 
 
 def integrate_phase_rate(phase_rate: torch.Tensor) -> torch.Tensor:

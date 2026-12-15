@@ -1,7 +1,7 @@
 import pytest
 import torch
 
-from bsplinax.phase_time import (
+from bsplinex.phase_time import (
     PhaseTimeBspline,
     PhaseTimeExponentialDecay,
     PhaseTimeParabola,

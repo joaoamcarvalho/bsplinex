@@ -1,7 +1,7 @@
 import matplotlib.pyplot as plt
 import torch
 
-from bsplinax.bspline import BsplineBasis, BsplineBasisClamped
+from bsplinex.bspline import BsplineBasis, BsplineBasisClamped
 
 
 if __name__ == "__main__":

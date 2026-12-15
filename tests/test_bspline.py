@@ -2,9 +2,9 @@ import torch
 import numpy as np
 import pytest
 
-from bsplinax.bspline import BsplineBasisClamped, bspline_basis_at_s
-from bsplinax.movement_primitive import BsplineMPRn
-from bsplinax.phase_time import PhaseTime, PhaseTimeExponentialDecay, PhaseTimeLinear, PhaseTimeParabola
+from bsplinex.bspline import BsplineBasisClamped, bspline_basis_at_s
+from bsplinex.movement_primitive import BsplineMPRn
+from bsplinex.phase_time import PhaseTime, PhaseTimeExponentialDecay, PhaseTimeLinear, PhaseTimeParabola
 
 from scipy.interpolate import BSpline
 from scipy.spatial import ConvexHull

@@ -1,4 +1,4 @@
-from bsplinax.phase_time import (
+from bsplinex.phase_time import (
     PhaseTime,
     PhaseTimeBspline,
     PhaseTimeExponentialDecay,
@@ -6,9 +6,9 @@ from bsplinax.phase_time import (
     PhaseTimeOptimizationResult,
     PhaseTimeParabola,
 )
-from bsplinax.bspline import BsplineBasis, BsplineBasisClamped
-from bsplinax.movement_primitive import BsplineMP, BsplineMPRn, TrajectoryRn
-from bsplinax.parameterization import (
+from bsplinex.bspline import BsplineBasis, BsplineBasisClamped
+from bsplinex.movement_primitive import BsplineMP, BsplineMPRn, TrajectoryRn
+from bsplinex.parameterization import (
     phase_to_time_acceleration,
     phase_to_time_jerk,
     phase_to_time_velocity,
