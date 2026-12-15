@@ -28,6 +28,17 @@ torchvision = { version = "*", index = "https://download.pytorch.org/whl/cu130" 
 [feature.gpu.tasks]
 verify-gpu = "python -c \"import bsplinex, torch; assert torch.cuda.is_available(); assert torch.version.cuda == '13.0', torch.version.cuda; print(f'bsplinex import ok; PyTorch {torch.__version__}; CUDA {torch.version.cuda}')\""
 
+[feature.solvers.pypi-dependencies]
+bsplinex = { path = ".", editable = true, extras = ["ipax", "clarabel", "moreau"] }
+
+[feature.cuda-solvers]
+platforms = ["linux-64"]
+
+[feature.cuda-solvers.pypi-dependencies]
+moreau = { version = ">=0.5,<0.6", extras = ["cuda13"] }
+
 [environments]
+solvers = ["solvers"]
+gpu-solvers = ["gpu", "solvers", "cuda-solvers"]
 default = []
 gpu = ["gpu"]

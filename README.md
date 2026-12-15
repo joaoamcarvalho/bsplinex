@@ -196,12 +196,65 @@ print(f"Duration: {bmp.phase_time.total_duration:.3f} s")
 - Each limit accepts a positive scalar or a vector of shape `(dof,)`.
 - `min_rate` bounds `ds/dt` in both models.
   For the squared model, supply `initial_control_points` in squared-rate units with a minimum of `min_rate**2`.
-- Both optimizers run SciPy SLSQP on the CPU in `float64`.
+- Both optimizers default to SciPy SLSQP on the CPU in `float64`.
   The squared model returns tensors on the device and in the floating dtype of `dq_ds`.
   The direct-rate optimizer returns CPU `float64` tensors.
 
 Limits apply at the supplied uniform phase samples and may be exceeded between them.
 Neither optimizer enforces torque or jerk limits.
+
+#### Choosing a squared-rate solver
+
+Pass `solver` to `PhaseTimeSquaredBspline.optimize_for_path` to select a backend.
+The direct-rate model supports only `"slsqp"`.
+
+| Solver | Formulation | Execution | Python extra |
+| --- | --- | --- | --- |
+| `"slsqp"` (default) | Nonlinear objective and linear constraints | CPU | Included |
+| `"ipax"` | [IPAX](https://github.com/wahln/ipax) with the exact objective Hessian | CPU | `bsplinex[ipax]` |
+| `"clarabel"` | [Clarabel](https://clarabel.org/) through CVXPY | CPU | `bsplinex[clarabel]` |
+| `"moreau"` | [Moreau](https://moreau.so/) through [CVXPYlayers](https://cvxpylayers.org/) | CPU or CUDA, including batches | `bsplinex[moreau]` |
+
+Clarabel and Moreau introduce one variable `t` per sample and enforce `x^(1/3) t^(2/3) >= 1` with a power cone.
+Minimizing the trapezoidal sum of `t` gives the same objective as integrating `1/sqrt(x)`.
+These solvers initialize internally, so omit `initial_control_points`.
+SLSQP and IPAX accept explicit starting coefficients.
+
+Use the optional `solvers` environment to run the [solver benchmark](./examples/benchmark_phase_time_solvers.py).
+
+```bash
+pixi run -e solvers python examples/benchmark_phase_time_solvers.py --repeats 7 --batch-size 4
+```
+
+The benchmark reports median elapsed time after warm-up, including validation and construction of each returned timing model.
+The first call builds the timing basis and, for the conic solvers, compiles the model.
+Repeated calls reuse those structures.
+
+#### Retiming a batch with Moreau
+
+Pass derivatives with shape `(batch, samples, dof)` and shared per-coordinate limits to `optimize_for_paths`.
+The following example uses the path above and a second path scaled by a factor of two.
+
+```python
+results = PhaseTimeSquaredBspline.optimize_for_paths(
+    torch.cat([path.dq, 2 * path.dq]),
+    torch.cat([path.ddq, 2 * path.ddq]),
+    velocity_limits=points.new_tensor([0.25, 0.5]),
+    acceleration_limits=5.0,
+)
+for result in results:
+    if not result.success:
+        raise RuntimeError(result.message)
+    print(result.phase_time.total_duration)
+```
+
+The method returns one result per input path, in order.
+Optimization detaches the inputs and does not propagate gradients through the solver.
+For a Linux CUDA 13 system, use CUDA tensors and the `gpu-solvers` environment.
+
+```bash
+pixi run -e gpu-solvers python examples/benchmark_phase_time_solvers.py --device cuda
+```
 
 #### Comparing the timing models
 
